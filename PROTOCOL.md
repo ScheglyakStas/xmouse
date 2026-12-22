@@ -105,8 +105,8 @@ receiver powers up (e.g. at boot), it answers `0x21` until the mouse has been mo
 
 Read on 2026-12-22 from `XiaoMiMouseLibrary.dll` 0.0.0.9, the mouse SDK inside Xiaomi's Windows app
 "Xiaomi G-HUB" 1.1.0.31, by disassembly; the app was not run. Confirmed the same day on a mouse with firmware `10.12`
-through the receiver, every command in the table below. That mouse had a single DPI level, so switching
-to a different level is untested. The cable has not been tried.
+through the receiver and on the cable, every command in the table below. That mouse had a single DPI level, so switching
+to a different level is untested.
 The download linked from [mi.com](https://www.mi.com/service/smart/58626/drivers) is gone (404),
 the Wayback Machine has a copy. The web configurator does not support this mouse.
 
@@ -121,8 +121,10 @@ response  <status> <class> <cmd> <len> <via> 00 <data...>
 
 * `via` is `02` through the receiver and `00` on the cable.
 * `status` is `02` while the receiver waits for the mouse, `01` when done (after 20-35 ms) and `03`
-  when the mouse rejects the request, e.g. a DPI that is not a multiple of 50. What a sleeping
-  mouse gives is unknown: it did not fall asleep in 6 minutes of trying.
+  when the mouse rejects the request, e.g. a DPI that is not a multiple of 50. `05` comes at once
+  when the receiver cannot reach the mouse; seen while the mouse was on its cable. A sleeping mouse
+  probably gives the same, but it did not fall asleep in 6 minutes of trying.
+* On the cable the answer is ready within 1 ms, and the receiver no longer reaches the mouse.
 * `<len>` in requests is a constant per command. Read commands have bit 7 of `cmd` set.
 * `<p>` is the profile number, from command `02 86`. DPI levels count from 1.
 

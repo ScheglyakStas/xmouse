@@ -1,7 +1,7 @@
 {
   "uuid": "xmouse-battery@local",
   "name": "xmouse battery",
-  "description": "Shows the battery level of a Xiaomi gaming mouse in the top bar, read with xmouse (~/.local/bin/xmouse).",
+  "description": "Shows the battery level of a Xiaomi gaming mouse in the top bar, read with the xmouse command.",
   "shell-version": ["50"],
-  "version": 2
+  "version": 3
 }

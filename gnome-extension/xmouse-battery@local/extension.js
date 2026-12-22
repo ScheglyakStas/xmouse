@@ -1,6 +1,6 @@
 // xmouse battery - top-bar battery indicator for Xiaomi gaming mice supported by xmouse.
 //
-// Runs `~/.local/bin/xmouse watch`, a long-lived helper that keeps the receiver's vendor HID
+// Runs `/usr/bin/xmouse watch`, a long-lived helper that keeps the receiver's vendor HID
 // channel open and prints a line whenever something changes:
 //   model <name>    once, at start
 //   battery <pct>   fresh reading (also pushed by the receiver the moment the mouse connects)
@@ -19,7 +19,7 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
-const XMOUSE = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'xmouse']);
+const XMOUSE = '/usr/bin/xmouse';
 const RESTART_DELAY = 30;   // s before restarting the helper after it exits
 const LOW = 15;             // % at which the label turns red
 const SIGUSR1 = 10;

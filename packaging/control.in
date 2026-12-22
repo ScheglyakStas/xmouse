@@ -1,0 +1,16 @@
+Package: xmouse
+Version: @VERSION@
+Section: utils
+Priority: optional
+Architecture: all
+Depends: python3 (>= 3.8)
+Suggests: gnome-shell (>= 50)
+Installed-Size: @SIZE@
+Maintainer: ScheglyakStas <ScheglyakStas@users.noreply.github.com>
+Homepage: https://github.com/ScheglyakStas/xmouse
+Description: battery, DPI and polling rate for Xiaomi gaming mice
+ Command-line tool that reads the battery level and reads and sets the DPI
+ levels and polling rate of the Xiaomi Gaming Mouse 2 and Gaming Mouse X1.
+ .
+ Includes a GNOME Shell extension that shows the battery level in the top bar,
+ and the udev rule that lets the logged-in user open the mouse without root.

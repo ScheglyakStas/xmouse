@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """xmouse - battery, DPI and polling rate for Xiaomi gaming mice on Linux.
 
 Talks to the mouse (or its 2.4 GHz receiver) through its vendor HID interface with feature
@@ -10,6 +10,8 @@ GamingMouse2 (from USB captures and the code of Xiaomi's web configurator) and M
 in Xiaomi's Windows app); see PROTOCOL.md. Only commands seen in those sources are ever sent.
 """
 import argparse, fcntl, glob, os, select, signal, sys, time
+
+__version__ = "1.0.0"
 
 MOUSE, RECEIVER = 0x01, 0x00
 
@@ -28,7 +30,7 @@ class Device:
     REPORT_LEN = 64             # hidraw buffer size, including the leading report id byte
 
     def __init__(self, path, model):
-        self.model = model
+        self.path, self.model = path, model
         try:
             self.fd = os.open(path, os.O_RDWR)
         except PermissionError:
@@ -125,8 +127,8 @@ class MouseX1(Device):
     """Requests are 64 data bytes behind report id 0:
        00 <class> <cmd> <len> <via> 00 <args...>, 16-bit byte sum (little endian) in the last two.
     <via> is 02 through the receiver and 00 on the cable. The answer has the same layout with
-    byte 0 = 01 when done, 02 while waiting for the mouse, 03 when the mouse rejects the request;
-    its data starts where the request's args do."""
+    byte 0 = 01 when done, 02 while waiting for the mouse, 03 when the mouse rejects the request,
+    05 when the receiver cannot reach the mouse; its data starts where the request's args do."""
     DESC_PREFIX = b"\x06\xff\xff\x09\x01\xa1\x03\x09\x01"  # Usage Page 0xFFFF, feature report without id
     REPORT_LEN = 65
     POLL_RATES = (125, 250, 500, 1000, 2000, 4000, 8000)
@@ -146,6 +148,8 @@ class MouseX1(Device):
                     return resp[6:62]
                 if resp[0] == 0x03:
                     raise RuntimeError(f"the mouse rejected command {cls:02x} {cmd:02x}")
+                if resp[0] == 0x05:
+                    raise Asleep
         raise Asleep
 
     # --- reads ---
@@ -212,8 +216,9 @@ SUPPORTED = {
 }
 
 
-def open_device(dev=None):
-    """Open the config interface of the first supported device (or of hidraw node `dev`)."""
+def find_device(dev=None):
+    """(protocol class, hidraw path, model) of the first supported device's config interface
+    (or of hidraw node `dev`), None if there is none."""
     nodes = {}
     for d in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
         path = "/dev/" + os.path.basename(d)
@@ -227,21 +232,30 @@ def open_device(dev=None):
     for (vid, pid), (model, cls) in SUPPORTED.items():
         for path, (uevent, desc) in nodes.items():
             if f"{vid:08X}:{pid:08X}" in uevent and desc.startswith(cls.DESC_PREFIX):
-                return cls(path, model)
+                return cls, path, model
+    return None
+
+
+def open_device(dev=None):
+    found = find_device(dev)
+    if found:
+        cls, path, model = found
+        return cls(path, model)
     if dev:
         sys.exit(f"xmouse: {dev} is not the config interface of a supported mouse")
     ids = ", ".join(f"{v:04x}:{p:04x}" for v, p in SUPPORTED)
     sys.exit(f"xmouse: no supported receiver found ({ids}) - is it plugged in, and not passed through to a VM?")
 
 
-def watch(m, ok_interval, retry_interval):
+def watch(m, ok_interval, retry_interval, follow=True):
     """Long-running battery monitor for the top-bar extension. Prints lines:
-       'model <name>'   - once, at start
+       'model <name>'   - at start, and after switching to another device
        'battery <pct>'  - fresh reading
        'asleep'         - mouse not reachable or reported disconnected
     Reacts at once to the unsolicited status reports the Gaming Mouse 2 receiver sends when the
     mouse (re)connects, e.g. the first time it is moved after boot; other mice are only read at
-    the intervals. SIGUSR1 forces a read.
+    the intervals. SIGUSR1 forces a read. If the mouse is unreachable and `follow` is set, switches
+    to the device a new start would pick: a mouse put on its cable stops answering its receiver.
     Exits when the receiver disappears."""
     wake_r, wake_w = os.pipe()
     os.set_blocking(wake_w, False)
@@ -279,6 +293,13 @@ def watch(m, ok_interval, retry_interval):
             pct, _ = m.battery()
             say(f"battery {pct}"); next_read = time.monotonic() + ok_interval
         except Asleep:
+            found = find_device() if follow else None
+            if found and found[1] != m.path:
+                os.close(m.fd)
+                cls, path, model = found
+                m = cls(path, model)
+                say(f"model {m.model}"); next_read = time.monotonic()
+                continue
             say("asleep"); next_read = time.monotonic() + retry_interval
         except OSError:
             sys.exit("xmouse: receiver removed")
@@ -296,6 +317,7 @@ def show_dpi(m):
 def main():
     ap = argparse.ArgumentParser(description="Battery, DPI and polling rate for Xiaomi gaming mice: "
                                  + ", ".join(sorted({name for name, _ in SUPPORTED.values()})))
+    ap.add_argument("--version", action="version", version=f"xmouse {__version__}")
     ap.add_argument("--dev", help="hidraw node (auto-detected by default)")
     ap.add_argument("--wait", type=float, default=0, metavar="SEC",
                     help="if the mouse is asleep, keep retrying for up to SEC seconds (move the mouse to wake it)")
@@ -317,7 +339,7 @@ def main():
     m = open_device(a.dev)
     cmd = a.cmd or "info"
     if cmd == "watch":
-        return watch(m, a.interval, a.retry)
+        return watch(m, a.interval, a.retry, follow=not a.dev)
     deadline = time.time() + a.wait
     while True:                       # wake-up probe: battery is a cheap read
         try:

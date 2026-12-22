@@ -13,7 +13,7 @@ Mouse 2) and from Xiaomi's Windows app (Gaming Mouse X1); see [PROTOCOL.md](PROT
 |---|---|---|---|
 | Xiaomi Gaming Mouse 2 | 2.4 GHz receiver | `2717:5111` | battery, DPI levels, active DPI level, polling rate 125–8000 Hz (only 1000 and 8000 tried on hardware) |
 | Xiaomi Gaming Mouse X1 | 2.4 GHz receiver | `2717:50a5` | battery, DPI levels, active DPI level, polling rate 125–8000 Hz |
-| Xiaomi Gaming Mouse X1 | USB cable | `2717:50a6` | same commands, from the vendor library; not tried on hardware |
+| Xiaomi Gaming Mouse X1 | USB cable | `2717:50a6` | same |
 
 The Gaming Mouse 2 has not been tried on its USB cable.
 
@@ -25,22 +25,35 @@ The Gaming Mouse 2 has not been tried on its USB cable.
 
 ## Install
 
-```
-git clone https://github.com/ScheglyakStas/xmouse.git ~/Projects/xmouse
-~/Projects/xmouse/install.sh
-```
-
-`install.sh` symlinks `xmouse` into `~/.local/bin` and the extension into
-`~/.local/share/gnome-shell/extensions`, so changes in the checkout apply directly. It also
-enables the extension and prints the one step that needs root, if it is still missing: a udev
-rule that lets the logged-in user open the receiver.
+Download `xmouse_<version>_all.deb` from the
+[releases page](https://github.com/ScheglyakStas/xmouse/releases/latest) and install it:
 
 ```
-sudo cp ~/Projects/xmouse/udev/70-xmouse.rules /etc/udev/rules.d/
-sudo udevadm control --reload-rules && sudo udevadm trigger
+sudo apt install ./xmouse_1.0.0_all.deb
 ```
 
-On Wayland, GNOME loads a new extension only at login, so log out and back in once.
+It works for a mouse that is already plugged in, and `sudo apt remove xmouse` removes it.
+
+For the top-bar indicator, log out and back in once so GNOME finds the extension, then enable it:
+
+```
+gnome-extensions enable xmouse-battery@local
+```
+
+### Coming from `install.sh`
+
+Earlier checkouts were installed with symlinks and a copied udev rule. Remove those, because they
+take precedence over the packaged files:
+
+```
+rm ~/.local/bin/xmouse ~/.local/share/gnome-shell/extensions/xmouse-battery@local
+sudo rm /etc/udev/rules.d/70-xmouse.rules
+```
+
+### Build the package
+
+`./build-deb.sh` writes `dist/xmouse_<version>_all.deb`. It needs only `dpkg-deb`, no root. The
+version is `__version__` in `xmouse`; each version needs an entry in `packaging/changelog`.
 
 ## Usage
 
@@ -94,8 +107,8 @@ system menu. Clicking it shows the model, when the level was read, and a **Refre
 * Gaming Mouse 2: setting the polling rate also sets the performance mode, as the official app does
   (up to 1000 Hz default, 2000 and 4000 Hz performance, 8000 Hz esports). The mode cannot be chosen
   separately.
-* Gaming Mouse X1: DPI goes in steps of 50, and levels cannot be added or removed. How it answers
-  while asleep has not been seen; xmouse reports it as asleep when no answer comes.
+* Gaming Mouse X1: DPI goes in steps of 50, and levels cannot be added or removed. On
+  the cable, xmouse talks to the mouse directly, also when the receiver is plugged in.
 * Charging state is not shown: it has not been found in the protocol yet.
 * Button mapping, macros, lighting and other sensor settings are not supported.
 
@@ -114,6 +127,6 @@ system menu. Clicking it shows the model, when the level was read, and a **Refre
 | `xmouse` | the command-line tool |
 | `gnome-extension/xmouse-battery@local/` | GNOME Shell top-bar indicator |
 | `udev/70-xmouse.rules` | lets the logged-in user open the receiver without root |
-| `install.sh` | symlinks the tool and extension for the current user |
+| `build-deb.sh`, `packaging/` | build the Debian package |
 | `tools/hidcap.py` | decodes usbmon captures of receiver traffic |
 | `PROTOCOL.md` | the reverse-engineered protocol and how to capture a new mouse |

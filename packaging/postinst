@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+# apply the udev rule to devices that are already plugged in
+if [ "$1" = configure ] && [ -e /run/udev/control ]; then
+    udevadm control --reload || true
+    udevadm trigger --action=change --subsystem-match=hidraw || true
+    udevadm trigger --action=change --subsystem-match=usb --attr-match=idVendor=2717 || true
+fi

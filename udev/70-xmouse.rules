@@ -1,6 +1,5 @@
-# xmouse: give the logged-in user access to supported Xiaomi mouse receivers (no root needed).
-# Install: sudo cp 70-xmouse.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules
-#          && sudo udevadm trigger   (or replug the receiver)
+# xmouse: give the logged-in user access to supported Xiaomi mice and receivers (no root needed).
+# Installed by the xmouse package in /usr/lib/udev/rules.d.
 # Add one pair of lines per receiver/mouse USB id.
 
 # Xiaomi Gaming Mouse 2 - 2.4 GHz receiver

@@ -1,0 +1,6 @@
+xmouse (1.0.0) unstable; urgency=medium
+
+  * Initial release: Xiaomi Gaming Mouse 2 and Gaming Mouse X1, GNOME
+    top-bar battery indicator, udev rule.
+
+ -- ScheglyakStas <ScheglyakStas@users.noreply.github.com>  Tue, 22 Dec 2026 13:05:24 +0100
