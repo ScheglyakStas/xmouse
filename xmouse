@@ -11,9 +11,7 @@ in Xiaomi's Windows app); see PROTOCOL.md. Only commands seen in those sources a
 """
 import argparse, fcntl, glob, os, select, signal, sys, time
 
-__version__ = "1.0.0"
-
-MOUSE, RECEIVER = 0x01, 0x00
+__version__ = "1.1.0"
 
 
 def _ioc_rw(nr, size):          # _IOC(_IOC_READ|_IOC_WRITE, 'H', nr, size)
@@ -50,6 +48,9 @@ class Device:
 
 
 class GamingMouse2(Device):
+    """Requests are <report id> <target> <cmd> <args...>. The target is the device on the USB port (00)
+    or, through the receiver, the mouse behind it (01)."""
+    MOUSE, RECEIVER = 0x01, 0x00
     DESC_PREFIX = b"\x06\xef\xff"      # report descriptor of the config interface: Usage Page 0xFFEF
     REPORT_ID = 0x05
     # polling rate -> performance mode the official app selects with it (2 default, 3 performance, 4 esports)
@@ -72,55 +73,65 @@ class GamingMouse2(Device):
 
     # --- reads ---
     def battery(self):
-        data, _ = self.xfer(MOUSE, 0x16)
-        return data[1], data
+        return self.xfer(self.MOUSE, 0x16)[0][1]
+
+    def _version(self, target):
+        return ".".join(f"{b:x}" for b in self.xfer(target, 0x12)[0][:3])   # hex digits, as in the official app
 
     def firmware(self):
-        rx, mouse = (self.xfer(t, 0x12)[0][:3].hex(" ") for t in (RECEIVER, MOUSE))
-        return f"receiver {rx}, mouse {mouse}"
+        return f"receiver {self._version(self.RECEIVER)}, mouse {self._version(self.MOUSE)}"
 
     def profile(self):
-        _, raw = self.xfer(MOUSE, 0x89, b"\x05\x01")
+        _, raw = self.xfer(self.MOUSE, 0x89, b"\x05\x01")
         n = raw[7]
         return raw[9:9 + n].decode("ascii", "replace")
 
     def dpi_state(self):
-        data, _ = self.xfer(MOUSE, 0x2b, b"\x01\x01")
+        data, _ = self.xfer(self.MOUSE, 0x2b, b"\x01\x01")
         return data[1], data[2]           # count, active index
 
     def dpi_level(self, i):
-        _, raw = self.xfer(MOUSE, 0x2d, bytes([0x02, 0x01, i]))
+        _, raw = self.xfer(self.MOUSE, 0x2d, bytes([0x02, 0x01, i]))
         d = raw[4:]
         if d[1] != i:
-            raise RuntimeError(f"level {i}: unexpected answer {raw[:16].hex(' ')}")
+            raise RuntimeError(f"DPI level {i + 1}: unexpected answer")
         return {"x": d[2] | d[3] << 8, "rgb": bytes(d[4:7]), "y": d[8] | d[9] << 8}
 
+    def _performance(self):
+        """<profile> <?> <rate/125> 00 00 <mode> <motion sync>"""
+        return self.xfer(self.MOUSE, 0x25, b"\x01\x01")[1][4:11]
+
     def poll_rate(self):
-        _, raw = self.xfer(MOUSE, 0x25, b"\x01\x01")
-        perf = raw[4:11]                   # <profile> 00 <rate/125> 00 00 <mode> <motion sync>
-        return perf[2] * 125, perf
+        return self._performance()[2] * 125
 
     # --- writes ---
     def set_dpi_level(self, i, dpi):
         lo, hi, rgb = dpi & 0xff, dpi >> 8, self.dpi_level(i)["rgb"]
-        self.xfer(MOUSE, 0x2e, bytes([0x07, 0x01, i, lo, hi, *rgb, 0x00, lo, hi]))
+        self.xfer(self.MOUSE, 0x2e, bytes([0x07, 0x01, i, lo, hi, *rgb, 0x00, lo, hi]))
 
     def set_active(self, count, idx):
-        self.xfer(MOUSE, 0x2c, bytes([0x03, 0x01, count, idx]))
+        self.xfer(self.MOUSE, 0x2c, bytes([0x03, 0x01, count, idx]))
 
     def set_poll(self, hz):
-        new = bytearray(self.poll_rate()[1])
+        new = bytearray(self._performance())
         new[1] = 0x07; new[2] = hz // 125; new[5] = self.POLL_K[hz]
-        self.xfer(MOUSE, 0x26, b"\x07" + bytes(new))
+        self.xfer(self.MOUSE, 0x26, b"\x07" + bytes(new))
 
     def push_event(self, rep):
         if len(rep) >= 5 and rep[0] == self.REPORT_ID and rep[1] == 0x0a:
-            if rep[2] == 0x03 and rep[3] == 0x01:           # 05 0a 03 01 <pct> ..: battery push
+            if rep[2] == 0x03 and rep[3] in (0x01, 0x02):   # 05 0a 03 <1, or 2 charging> <pct> ..: battery push
                 return rep[4]
             if rep[2] == 0x02 and rep[3] == 0x00:           # 05 0a 02 00: mouse gone
                 return "gone"
             return "connected"                              # e.g. 05 0a 02 01: mouse connected
         return None
+
+
+class GamingMouse2Wired(GamingMouse2):
+    MOUSE = 0x00                       # the mouse itself is on the USB port, there is no receiver
+
+    def firmware(self):
+        return f"mouse {self._version(self.MOUSE)}"
 
 
 class MouseX1(Device):
@@ -154,8 +165,7 @@ class MouseX1(Device):
 
     # --- reads ---
     def battery(self):
-        data = self.xfer(0x08, 0x81, 1)
-        return data[0], data[:1]
+        return self.xfer(0x08, 0x81, 1)[0]
 
     def firmware(self):
         data = self.xfer(0x01, 0x87, 4)
@@ -175,7 +185,7 @@ class MouseX1(Device):
         for i in range(count):
             n, xl, xh, yl, yh = data[3 + 5 * i:8 + 5 * i]
             if n != i + 1:
-                raise RuntimeError(f"DPI table: unexpected answer {data.hex(' ')}")
+                raise RuntimeError("DPI table: unexpected answer")
             levels.append((xl | xh << 8, yl | yh << 8))
         return active, levels
 
@@ -189,8 +199,7 @@ class MouseX1(Device):
         return {"x": x, "rgb": rgb, "y": y}
 
     def poll_rate(self):
-        data = self.xfer(0x01, 0x89, 2, bytes([self.profile_id()]))
-        return data[1] * 125, data[:2]
+        return self.xfer(0x01, 0x89, 2, bytes([self.profile_id()]))[1] * 125
 
     # --- writes ---
     def set_dpi_level(self, i, dpi):
@@ -210,7 +219,8 @@ class MouseX1Wired(MouseX1):
 
 # (USB vendor id, product id) -> model name, protocol. If several are plugged in, the first wins.
 SUPPORTED = {
-    (0x2717, 0x5111): ("Xiaomi Gaming Mouse 2", GamingMouse2),
+    (0x2717, 0x5110): ("Xiaomi Gaming Mouse 2", GamingMouse2Wired), # the mouse itself, on its cable
+    (0x2717, 0x5111): ("Xiaomi Gaming Mouse 2", GamingMouse2),      # 2.4 GHz receiver
     (0x2717, 0x50a6): ("Xiaomi Gaming Mouse X1", MouseX1Wired),     # the mouse itself, on its cable
     (0x2717, 0x50a5): ("Xiaomi Gaming Mouse X1", MouseX1),          # 2.4 GHz receiver
 }
@@ -290,8 +300,7 @@ def watch(m, ok_interval, retry_interval, follow=True):
                 say(f"battery {event}"); next_read = time.monotonic() + ok_interval
             continue
         try:
-            pct, _ = m.battery()
-            say(f"battery {pct}"); next_read = time.monotonic() + ok_interval
+            say(f"battery {m.battery()}"); next_read = time.monotonic() + ok_interval
         except Asleep:
             found = find_device() if follow else None
             if found and found[1] != m.path:
@@ -349,16 +358,14 @@ def main():
             time.sleep(0.5)
 
     if cmd == "battery":
-        pct, raw = m.battery()
-        print(pct if a.q else f"Battery: {pct}%  (raw {raw.hex(' ')})")
+        pct = m.battery()
+        print(pct if a.q else f"Battery: {pct}%")
     elif cmd == "info":
-        pct, raw = m.battery()
         print(f"Model:     {m.model}")
-        print(f"Battery:   {pct}%  (raw {raw.hex(' ')})")
+        print(f"Battery:   {m.battery()}%")
         print(f"Firmware:  {m.firmware()}")
         print(f"Profile:   {m.profile()}")
-        hz, raw = m.poll_rate()
-        print(f"Polling:   {hz} Hz  (raw {raw.hex(' ')})")
+        print(f"Polling:   {m.poll_rate()} Hz")
         print("DPI levels (* = active):"); show_dpi(m)
     elif cmd == "dpi":
         if a.level is None:
@@ -385,8 +392,7 @@ def main():
             if a.hz not in m.POLL_RATES:
                 sys.exit(f"{m.model}: polling rate must be one of {', '.join(map(str, m.POLL_RATES))}")
             m.set_poll(a.hz)
-        hz, raw = m.poll_rate()
-        print(f"Polling: {hz} Hz  (raw {raw.hex(' ')})")
+        print(f"Polling: {m.poll_rate()} Hz")
 
 
 if __name__ == "__main__":

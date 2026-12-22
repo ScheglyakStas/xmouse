@@ -1,3 +1,12 @@
+xmouse (1.1.0) unstable; urgency=medium
+
+  * Support the Xiaomi Gaming Mouse 2 on its USB cable (2717:5110).
+  * Gaming Mouse 2: recognise the battery reports sent while charging.
+  * Leave raw hex data out of the output; show the Gaming Mouse 2 firmware
+    as a version number.
+
+ -- ScheglyakStas <ScheglyakStas@users.noreply.github.com>  Tue, 22 Dec 2026 21:04:17 +0100
+
 xmouse (1.0.0) unstable; urgency=medium
 
   * Initial release: Xiaomi Gaming Mouse 2 and Gaming Mouse X1, GNOME

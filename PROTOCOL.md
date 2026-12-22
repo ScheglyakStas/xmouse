@@ -30,7 +30,8 @@ request   05 <target> <cmd> <args...>          (padded with 00 to 64 bytes)
 response  05 <target> <cmd> <len> <data...>
 ```
 
-* `target` `01` = the mouse (relayed over the radio), `00` = the receiver itself.
+* `target` `01` = the mouse (relayed over the radio), `00` = the receiver itself. On the cable
+  the mouse is target `00`, see [below](#on-the-usb-cable).
 * If the mouse cannot be reached (asleep, switched off, out of range), the receiver answers with
   target `0x21` (`0x20 | target`), length `01`, data `00`.
 * The `<len>` byte in requests is not always the number of argument bytes (see `0x2e`); send it
@@ -40,7 +41,7 @@ response  05 <target> <cmd> <len> <data...>
 
 | Cmd | Target | Request args | Response data | Meaning |
 |---|---|---|---|---|
-| `16` | 01 | – | `01 <pct> <?>` | **battery level** in percent. Third byte unknown (seen `1a`–`1c` at 48 %). |
+| `16` | 01 | – | `<status> <pct> <temp>` | **battery level** in percent. In the web app's code, status `02` is charging, `00` and `01` are not (seen: `02` on the cable, `01` off it), and the third byte is the temperature (seen `1a`–`1d`, so probably °C). |
 | `12` | 00 / 01 | – | `01 00 04` | firmware version of receiver / mouse |
 | `10` | 01 | – | `14 <20 ASCII bytes>` | serial number |
 | `89` | 01 | `05 01` | `01 00 00 <n> 00 <name, n bytes>` | profile name, e.g. `DEFAULT PROFILE 1` |
@@ -59,7 +60,9 @@ Polling-rate writes captured from the app:
 | 8000 Hz | `07 01 07 40 00 00 04 01` |
 
 The meaning of the last two bytes and the other rates come from the web app's code (its
-`index-BbzxWOJP.js`, read on 2026-12-22), and have not been tried on hardware. `<mode>` is the
+`index-BbzxWOJP.js`, read on 2026-12-22). All seven rates were confirmed the
+same day: through the receiver by timing the reports of the moving mouse, on the cable only by reading
+the setting back. `<mode>` is the
 performance mode: `02` default, `03` performance, `04` esports. `<sync>` is motion sync, `01` = on;
 xmouse keeps it as it is. When a rate is chosen, the app selects the mode with it, and so does xmouse:
 
@@ -71,6 +74,18 @@ xmouse keeps it as it is. When a rate is chosen, the app selects the mode with i
 
 Factory DPI table read from this mouse: 400 (red `ff0000`), 800 (`420042`), 1200 (`c80064`),
 1600 (blue `0000ff`), 3200 (green `00ff00`).
+
+### On the USB cable
+
+The mouse on its cable is USB `2717:5110`, "Mi Gaming Mouse 2 Wired". Its four HID interfaces have
+the same report descriptors as the receiver's. The rest comes from the web app's code (same file as
+above). Confirmed on 2026-12-22 on a mouse with firmware `01 00 07`: battery, firmware, profile, reading
+and writing DPI levels, switching the active level, and all polling rates.
+
+* The commands are the same, but every one goes to target `00`: there is no receiver in between.
+* `12` is only sent to target `00`, which gives the mouse's firmware version.
+* The app offers the same polling rates as through the receiver.
+* When both `5110` and `5111` are plugged in, the app uses `5110`, and so does xmouse.
 
 ### Seen but not understood
 
@@ -96,7 +111,8 @@ being asked, for example when it is plugged in or when the mouse connects:
 |---|---|
 | `05 0a 02 00` | mouse disconnected |
 | `05 0a 02 01` | mouse connected |
-| `05 0a 03 01 <pct> <?>` | battery level, same bytes as command `16` |
+| `05 0a 03 <status> <pct> <temp>` | battery level, same bytes as command `16` |
+| `05 0a 01 <idx>` | active DPI level changed (from the web app's code) |
 
 `xmouse watch` listens for these and reads the battery as soon as the mouse connects. After the
 receiver powers up (e.g. at boot), it answers `0x21` until the mouse has been moved once.
