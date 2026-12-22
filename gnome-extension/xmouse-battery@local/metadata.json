@@ -1,0 +1,7 @@
+{
+  "uuid": "xmouse-battery@local",
+  "name": "xmouse battery",
+  "description": "Shows the battery level of a Xiaomi gaming mouse in the top bar, read with xmouse (~/.local/bin/xmouse).",
+  "shell-version": ["50"],
+  "version": 2
+}

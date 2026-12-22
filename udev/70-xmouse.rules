@@ -1,0 +1,10 @@
+# xmouse: give the logged-in user access to supported Xiaomi mouse receivers (no root needed).
+# Install: sudo cp 70-xmouse.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules
+#          && sudo udevadm trigger   (or replug the receiver)
+# Add one pair of lines per receiver/mouse USB id.
+
+# Xiaomi Gaming Mouse 2 - 2.4 GHz receiver
+# hidraw: what xmouse and WebHID browsers use
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2717", ATTRS{idProduct}=="5111", TAG+="uaccess"
+# usb: only needed to pass the receiver through to a VM (QEMU usb-host) when capturing traffic
+SUBSYSTEM=="usb",    ATTR{idVendor}=="2717",  ATTR{idProduct}=="5111",  TAG+="uaccess"

@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""xmouse - battery, DPI and polling rate for Xiaomi gaming mice on Linux.
+
+Talks to the mouse's 2.4 GHz receiver through its vendor HID interface (usage page 0xFFEF,
+feature report 5, 64 bytes) via /dev/hidraw*. No root needed once the udev rule from
+udev/70-xmouse.rules gives the logged-in user access. Python 3 standard library only.
+
+Supported receivers are listed in SUPPORTED below. The protocol was reverse-engineered from
+USB captures of Xiaomi's web configurator; see PROTOCOL.md. Only commands that were observed
+in those captures are ever sent.
+"""
+import argparse, fcntl, glob, os, select, signal, sys, time
+
+# (USB vendor id, product id) -> model name. All entries speak the protocol in PROTOCOL.md.
+SUPPORTED = {
+    (0x2717, 0x5111): "Xiaomi Gaming Mouse 2",
+}
+VENDOR_DESC_PREFIX = b"\x06\xef\xff"      # report descriptor of the config interface: Usage Page 0xFFEF
+
+REPORT_ID, REPORT_LEN = 0x05, 64
+MOUSE, RECEIVER = 0x01, 0x00
+# only polling rates whose full write payload was captured from the official app
+POLL_K = {1000: 0x02, 8000: 0x04}
+
+
+def _ioc_rw(nr, size):          # _IOC(_IOC_READ|_IOC_WRITE, 'H', nr, size)
+    return (3 << 30) | (size << 16) | (ord('H') << 8) | nr
+
+
+HIDIOCSFEATURE = _ioc_rw(0x06, REPORT_LEN)
+HIDIOCGFEATURE = _ioc_rw(0x07, REPORT_LEN)
+
+
+class Asleep(RuntimeError):
+    pass
+
+
+def find_hidraw():
+    """Return (hidraw path, model name) of the first supported receiver's config interface."""
+    for d in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
+        try:
+            uevent = open(f"{d}/device/uevent").read().upper()
+            desc = open(f"{d}/device/report_descriptor", "rb").read()
+        except OSError:
+            continue
+        for (vid, pid), model in SUPPORTED.items():
+            if f"{vid:08X}:{pid:08X}" in uevent and desc.startswith(VENDOR_DESC_PREFIX):
+                return "/dev/" + os.path.basename(d), model
+    ids = ", ".join(f"{v:04x}:{p:04x}" for v, p in SUPPORTED)
+    sys.exit(f"xmouse: no supported receiver found ({ids}) - is it plugged in, and not passed through to a VM?")
+
+
+class Mouse:
+    def __init__(self, path, model):
+        self.model = model
+        try:
+            self.fd = os.open(path, os.O_RDWR)
+        except PermissionError:
+            sys.exit(f"xmouse: no permission for {path} - is the udev rule installed and the receiver replugged?")
+
+    def xfer(self, target, cmd, args=b"", tries=5):
+        req = bytearray(REPORT_LEN)
+        req[0:3] = bytes([REPORT_ID, target, cmd]); req[3:3 + len(args)] = args
+        fcntl.ioctl(self.fd, HIDIOCSFEATURE, bytes(req))
+        for _ in range(tries):
+            time.sleep(0.1)
+            resp = bytearray(REPORT_LEN); resp[0] = REPORT_ID
+            fcntl.ioctl(self.fd, HIDIOCGFEATURE, resp)
+            if resp[1] == target and resp[2] == cmd:
+                return bytes(resp[4:4 + max(resp[3], 1)]), bytes(resp)
+            if resp[1] == target | 0x20 and resp[2] == cmd:
+                raise Asleep("mouse is not responding (asleep or out of range) - move it, or use --wait")
+        raise RuntimeError(f"no answer to command {cmd:#04x}")
+
+    # --- reads ---
+    def battery(self):
+        data, _ = self.xfer(MOUSE, 0x16)
+        return data[1], data
+
+    def firmware(self, target):
+        return self.xfer(target, 0x12)[0][:3].hex(" ")
+
+    def profile_name(self):
+        _, raw = self.xfer(MOUSE, 0x89, b"\x05\x01")
+        n = raw[7]
+        return raw[9:9 + n].decode("ascii", "replace")
+
+    def dpi_state(self):
+        data, _ = self.xfer(MOUSE, 0x2b, b"\x01\x01")
+        return data[1], data[2]           # count, active index
+
+    def dpi_level(self, i):
+        _, raw = self.xfer(MOUSE, 0x2d, bytes([0x02, 0x01, i]))
+        d = raw[4:]
+        if d[1] != i:
+            raise RuntimeError(f"level {i}: unexpected answer {raw[:16].hex(' ')}")
+        return {"x": d[2] | d[3] << 8, "rgb": bytes(d[4:7]), "y": d[8] | d[9] << 8}
+
+    def perf(self):
+        _, raw = self.xfer(MOUSE, 0x25, b"\x01\x01")
+        return bytes(raw[4:11])            # 01 00 <rate/125> 00 00 <k> 01
+
+    # --- writes ---
+    def set_dpi_level(self, i, x, y, rgb):
+        args = bytes([0x07, 0x01, i, x & 0xff, x >> 8, *rgb, 0x00, y & 0xff, y >> 8])
+        self.xfer(MOUSE, 0x2e, args)
+
+    def set_active(self, count, idx):
+        self.xfer(MOUSE, 0x2c, bytes([0x03, 0x01, count, idx]))
+
+    def set_poll(self, hz):
+        cur = self.perf()
+        new = bytearray(cur)
+        new[1] = 0x07; new[2] = hz // 125; new[5] = POLL_K[hz]
+        self.xfer(MOUSE, 0x26, b"\x07" + bytes(new))
+
+
+def watch(m, ok_interval, retry_interval):
+    """Long-running battery monitor for the top-bar extension. Prints lines:
+       'model <name>'   - once, at start
+       'battery <pct>'  - fresh reading
+       'asleep'         - mouse not reachable (receiver answers 0x21) or reported disconnected
+    Reacts at once to the receiver's unsolicited status reports (05 0a ...), which it sends when
+    the mouse (re)connects, e.g. the first time it is moved after boot. SIGUSR1 forces a read.
+    Exits when the receiver disappears."""
+    wake_r, wake_w = os.pipe()
+    os.set_blocking(wake_w, False)
+    signal.set_wakeup_fd(wake_w)
+    signal.signal(signal.SIGUSR1, lambda *_: None)
+    last = None
+
+    def say(line):
+        nonlocal last
+        if not (line == "asleep" and last == "asleep"):   # repeat readings (fresh timestamp), not 'asleep'
+            print(line, flush=True)
+        last = line
+
+    say(f"model {m.model}")
+    next_read = time.monotonic()
+    while True:
+        timeout = max(0.0, next_read - time.monotonic())
+        ready, _, _ = select.select([m.fd, wake_r], [], [], timeout)
+        if wake_r in ready:                       # SIGUSR1: refresh now
+            os.read(wake_r, 64); next_read = time.monotonic(); continue
+        if m.fd in ready:
+            try:
+                rep = os.read(m.fd, REPORT_LEN)
+            except OSError:
+                sys.exit("xmouse: receiver removed")
+            if len(rep) >= 5 and rep[0] == REPORT_ID and rep[1] == 0x0a:
+                if rep[2] == 0x03 and rep[3] == 0x01:       # 05 0a 03 01 <pct> ..: battery push
+                    say(f"battery {rep[4]}"); next_read = time.monotonic() + ok_interval
+                elif rep[2] == 0x02 and rep[3] == 0x00:     # 05 0a 02 00: mouse gone
+                    say("asleep"); next_read = time.monotonic() + retry_interval
+                else:                                       # e.g. 05 0a 02 01: mouse connected
+                    next_read = time.monotonic() + 0.3
+            continue
+        try:
+            pct, _ = m.battery()
+            say(f"battery {pct}"); next_read = time.monotonic() + ok_interval
+        except Asleep:
+            say("asleep"); next_read = time.monotonic() + retry_interval
+        except OSError:
+            sys.exit("xmouse: receiver removed")
+
+
+def show_dpi(m):
+    count, active = m.dpi_state()
+    for i in range(count):
+        lv = m.dpi_level(i)
+        dpi = f"{lv['x']}" if lv["x"] == lv["y"] else f"{lv['x']}x{lv['y']}"
+        print(f"  {'*' if i == active else ' '} level {i + 1}: {dpi:>11} DPI   LED #{lv['rgb'].hex()}")
+    return count, active
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Battery, DPI and polling rate for Xiaomi gaming mice: "
+                                 + ", ".join(sorted(set(SUPPORTED.values()))))
+    ap.add_argument("--dev", help="hidraw node (auto-detected by default)")
+    ap.add_argument("--wait", type=float, default=0, metavar="SEC",
+                    help="if the mouse is asleep, keep retrying for up to SEC seconds (move the mouse to wake it)")
+    sub = ap.add_subparsers(dest="cmd")
+    b = sub.add_parser("battery", help="battery percentage")
+    b.add_argument("-q", action="store_true", help="print the number only")
+    sub.add_parser("info", help="model, battery, firmware, profile, DPI levels, polling rate")
+    d = sub.add_parser("dpi", help="show DPI levels; set one; choose the active one")
+    d.add_argument("level", nargs="?", type=int, help="level number (1-based)")
+    d.add_argument("value", nargs="?", type=int, help="new DPI for that level (same for X and Y)")
+    d.add_argument("--activate", action="store_true", help="make LEVEL the active level")
+    w = sub.add_parser("watch", help="keep running, print battery changes (used by the top-bar extension)")
+    w.add_argument("--interval", type=int, default=300, help="seconds between reads while awake (default 300)")
+    w.add_argument("--retry", type=int, default=30, help="seconds between reads while asleep (default 30)")
+    p = sub.add_parser("poll", help="show or set polling rate")
+    p.add_argument("hz", nargs="?", type=int, choices=sorted(POLL_K))
+    a = ap.parse_args()
+
+    if a.dev:
+        path, model = a.dev, "unknown model (--dev)"
+    else:
+        path, model = find_hidraw()
+    m = Mouse(path, model)
+    cmd = a.cmd or "info"
+    if cmd == "watch":
+        return watch(m, a.interval, a.retry)
+    deadline = time.time() + a.wait
+    while True:                       # wake-up probe: battery is a cheap read
+        try:
+            m.battery(); break
+        except Asleep:
+            if time.time() >= deadline: raise
+            time.sleep(0.5)
+
+    if cmd == "battery":
+        pct, raw = m.battery()
+        print(pct if a.q else f"Battery: {pct}%  (raw {raw.hex(' ')})")
+    elif cmd == "info":
+        pct, raw = m.battery()
+        print(f"Model:     {m.model}")
+        print(f"Battery:   {pct}%  (raw {raw.hex(' ')})")
+        print(f"Firmware:  receiver {m.firmware(RECEIVER)}, mouse {m.firmware(MOUSE)}")
+        print(f"Profile:   {m.profile_name()}")
+        perf = m.perf()
+        print(f"Polling:   {perf[2] * 125} Hz  (raw {perf.hex(' ')})")
+        print("DPI levels (* = active):"); show_dpi(m)
+    elif cmd == "dpi":
+        if a.level is None:
+            show_dpi(m); return
+        count, active = m.dpi_state()
+        if not 1 <= a.level <= count:
+            sys.exit(f"level must be 1..{count}")
+        i = a.level - 1
+        if a.value is not None:
+            if not 50 <= a.value <= 40000:
+                sys.exit("DPI must be 50..40000")
+            lv = m.dpi_level(i)
+            m.set_dpi_level(i, a.value, a.value, lv["rgb"])
+            got = m.dpi_level(i)
+            print(f"level {a.level}: {lv['x']} -> {got['x']} DPI" + ("" if got["x"] == a.value else "  (mouse adjusted the value)"))
+        if a.activate:
+            m.set_active(count, i)
+            print(f"active level -> {a.level}")
+        print("DPI levels (* = active):"); show_dpi(m)
+    elif cmd == "poll":
+        if a.hz:
+            m.set_poll(a.hz)
+        perf = m.perf()
+        print(f"Polling: {perf[2] * 125} Hz  (raw {perf.hex(' ')})")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (RuntimeError, OSError) as e:
+        sys.exit(f"xmouse: {e}")
+    except KeyboardInterrupt:
+        pass
