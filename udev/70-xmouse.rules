@@ -8,3 +8,9 @@
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2717", ATTRS{idProduct}=="5111", TAG+="uaccess"
 # usb: only needed to pass the receiver through to a VM (QEMU usb-host) when capturing traffic
 SUBSYSTEM=="usb",    ATTR{idVendor}=="2717",  ATTR{idProduct}=="5111",  TAG+="uaccess"
+
+# Xiaomi Gaming Mouse X1 - 2.4 GHz receiver (50a5) and the mouse on its USB cable (50a6)
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2717", ATTRS{idProduct}=="50a5", TAG+="uaccess"
+SUBSYSTEM=="usb",    ATTR{idVendor}=="2717",  ATTR{idProduct}=="50a5",  TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2717", ATTRS{idProduct}=="50a6", TAG+="uaccess"
+SUBSYSTEM=="usb",    ATTR{idVendor}=="2717",  ATTR{idProduct}=="50a6",  TAG+="uaccess"

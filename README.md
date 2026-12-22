@@ -4,16 +4,18 @@ Battery level, DPI and polling rate for Xiaomi gaming mice on Linux, plus a GNOM
 battery indicator. Xiaomi's own configurator is a web app that needs Chrome or Edge and does not
 show the battery outside the app; xmouse does the same from a terminal.
 
-The protocol was reverse-engineered from USB captures of the official configurator; see
-[PROTOCOL.md](PROTOCOL.md).
+The protocols were reverse-engineered from USB captures of the official configurator (Gaming
+Mouse 2) and from Xiaomi's Windows app (Gaming Mouse X1); see [PROTOCOL.md](PROTOCOL.md).
 
 ## Supported mice
 
 | Mouse | Connection | USB id | Status |
 |---|---|---|---|
-| Xiaomi Gaming Mouse 2 | 2.4 GHz receiver | `2717:5111` | battery, DPI levels, active DPI level, polling rate 1000/8000 Hz |
+| Xiaomi Gaming Mouse 2 | 2.4 GHz receiver | `2717:5111` | battery, DPI levels, active DPI level, polling rate 125–8000 Hz (only 1000 and 8000 tried on hardware) |
+| Xiaomi Gaming Mouse X1 | 2.4 GHz receiver | `2717:50a5` | battery, DPI levels, active DPI level, polling rate 125–8000 Hz |
+| Xiaomi Gaming Mouse X1 | USB cable | `2717:50a6` | same commands, from the vendor library; not tried on hardware |
 
-Wired mode (USB cable) has not been tried.
+The Gaming Mouse 2 has not been tried on its USB cable.
 
 ## Requirements
 
@@ -51,7 +53,7 @@ xmouse dpi                 # list DPI levels, * marks the active one
 xmouse dpi 1 800           # set level 1 to 800 DPI (keeps its LED colour)
 xmouse dpi 4 --activate    # switch to level 4
 xmouse poll                # show polling rate
-xmouse poll 8000           # set polling rate: 1000 or 8000
+xmouse poll 8000           # set polling rate: 125, 250, 500, 1000, 2000, 4000 or 8000
 xmouse watch               # keep running and print battery changes (used by the extension)
 ```
 
@@ -79,8 +81,8 @@ it wakes. Settings are stored in the mouse.
 The extension `xmouse-battery@local` shows a mouse icon and the battery percentage next to the
 system menu. Clicking it shows the model, when the level was read, and a **Refresh now** item.
 
-* It runs `xmouse watch`, which reads the battery as soon as the mouse connects and then every
-  5 minutes.
+* It runs `xmouse watch`, which reads the battery every 5 minutes, or every 30 seconds while the
+  mouse sleeps. The Gaming Mouse 2 receiver also reports by itself when the mouse connects.
 * While the mouse sleeps, the last reading stays shown, dimmed.
 * At 15 % or less the percentage turns red.
 * The indicator hides while the receiver is unplugged (or passed through to a VM).
@@ -89,7 +91,11 @@ system menu. Clicking it shows the model, when the level was read, and a **Refre
 
 ## Limitations
 
-* Polling rates other than 1000 and 8000 Hz: one byte of the write command is unknown for them.
+* Gaming Mouse 2: setting the polling rate also sets the performance mode, as the official app does
+  (up to 1000 Hz default, 2000 and 4000 Hz performance, 8000 Hz esports). The mode cannot be chosen
+  separately.
+* Gaming Mouse X1: DPI goes in steps of 50, and levels cannot be added or removed. How it answers
+  while asleep has not been seen; xmouse reports it as asleep when no answer comes.
 * Charging state is not shown: it has not been found in the protocol yet.
 * Button mapping, macros, lighting and other sensor settings are not supported.
 
@@ -97,8 +103,9 @@ system menu. Clicking it shows the model, when the level was read, and a **Refre
 
 1. Capture the official configurator while changing one setting at a time, and decode the
    capture with `tools/hidcap.py` (step by step in [PROTOCOL.md](PROTOCOL.md#capturing-a-new-mouse)).
-2. If the new mouse speaks the same protocol, add its USB id to `SUPPORTED` in `xmouse` and to
-   `udev/70-xmouse.rules`. Otherwise give it its own command set in `xmouse`.
+   If there is only a Windows app, its SDK library may be readable instead, as for the X1.
+2. Add its USB id to `SUPPORTED` in `xmouse` and to `udev/70-xmouse.rules`. If it speaks neither
+   known protocol, give it its own `Device` subclass in `xmouse`.
 
 ## Files
 

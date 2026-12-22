@@ -1,7 +1,7 @@
 #!/bin/bash
 # Install xmouse for the current user by symlinking from this checkout,
 # so edits in the repo take effect directly. Needs no root; prints the one
-# sudo step (udev rule) if it is still missing.
+# sudo step (udev rule) if it is missing or out of date.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 uuid=xmouse-battery@local
@@ -29,7 +29,7 @@ EOF
     fi
 fi
 
-if ! grep -qs 'ATTRS{idVendor}=="2717"' /etc/udev/rules.d/*.rules; then
+if ! cmp -s "$here/udev/70-xmouse.rules" /etc/udev/rules.d/70-xmouse.rules; then
     echo
     echo "One root step left - let your user open the receiver:"
     echo "  sudo cp '$here/udev/70-xmouse.rules' /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger"

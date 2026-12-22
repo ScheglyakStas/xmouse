@@ -1,9 +1,14 @@
-# Receiver protocol
+# Protocols
+
+The two supported mice speak different protocols: the [Gaming Mouse 2](#gaming-mouse-2) and the
+[Gaming Mouse X1](#gaming-mouse-x1).
+
+# Gaming Mouse 2
 
 Reverse-engineered on 2026-12-19 from USB captures of Xiaomi's web configurator talking to a
 **Xiaomi Gaming Mouse 2** through its 2.4 GHz receiver. Receiver firmware `01 00 04`, mouse
 firmware `01 00 07`. Nothing here comes from Xiaomi documentation. Byte values not shown in a
-capture are unknown, and xmouse does not send anything that was not observed.
+capture are unknown unless noted, and xmouse only sends what the official app sends.
 
 ## Transport
 
@@ -43,8 +48,8 @@ response  05 <target> <cmd> <len> <data...>
 | `2c` | 01 | `03 01 <count> <idx>` | echo | **set active DPI level** |
 | `2d` | 01 | `02 01 <i>` | `01 <i> <x lo hi> <r g b> 00 <y lo hi>` | read DPI level `i`: X DPI, LED colour, Y DPI |
 | `2e` | 01 | `07 01 <i> <x lo hi> <r g b> 00 <y lo hi>` | echo | **write DPI level** `i` (same layout as `2d`) |
-| `25` | 01 | `01 01` | `01 00 <rate/125> 00 00 <k> 01` | performance settings; byte 2 × 125 = polling rate in Hz |
-| `26` | 01 | `07 01 07 <rate/125> 00 00 <k> 01` | echo | **write polling rate** |
+| `25` | 01 | `01 01` | `01 00 <rate/125> 00 00 <mode> <sync>` | performance settings; byte 2 × 125 = polling rate in Hz |
+| `26` | 01 | `07 01 07 <rate/125> 00 00 <mode> <sync>` | echo | **write polling rate** |
 
 Polling-rate writes captured from the app:
 
@@ -53,8 +58,16 @@ Polling-rate writes captured from the app:
 | 1000 Hz | `07 01 07 08 00 00 02 01` |
 | 8000 Hz | `07 01 07 40 00 00 04 01` |
 
-The byte `k` changes with the rate (`02` at 1000 Hz, `04` at 8000 Hz). Its value for 125, 250,
-500, 2000 and 4000 Hz is unknown, so xmouse only offers 1000 and 8000 Hz.
+The meaning of the last two bytes and the other rates come from the web app's code (its
+`index-BbzxWOJP.js`, read on 2026-12-22), and have not been tried on hardware. `<mode>` is the
+performance mode: `02` default, `03` performance, `04` esports. `<sync>` is motion sync, `01` = on;
+xmouse keeps it as it is. When a rate is chosen, the app selects the mode with it, and so does xmouse:
+
+| Rate | `<rate/125>` | `<mode>` |
+|---|---|---|
+| 125, 250, 500, 1000 Hz | `01`, `02`, `04`, `08` | `02` |
+| 2000, 4000 Hz | `10`, `20` | `03` |
+| 8000 Hz | `40` | `04` |
 
 Factory DPI table read from this mouse: 400 (red `ff0000`), 800 (`420042`), 1200 (`c80064`),
 1600 (blue `0000ff`), 3200 (green `00ff00`).
@@ -88,9 +101,49 @@ being asked, for example when it is plugged in or when the mouse connects:
 `xmouse watch` listens for these and reads the battery as soon as the mouse connects. After the
 receiver powers up (e.g. at boot), it answers `0x21` until the mouse has been moved once.
 
-## Capturing a new mouse
+# Gaming Mouse X1
 
-How this protocol was found, for adding another model (for example the Gaming Mouse X1):
+Read on 2026-12-22 from `XiaoMiMouseLibrary.dll` 0.0.0.9, the mouse SDK inside Xiaomi's Windows app
+"Xiaomi G-HUB" 1.1.0.31, by disassembly; the app was not run. Confirmed the same day on a mouse with firmware `10.12`
+through the receiver, every command in the table below. That mouse had a single DPI level, so switching
+to a different level is untested. The cable has not been tried.
+The download linked from [mi.com](https://www.mi.com/service/smart/58626/drivers) is gone (404),
+the Wayback Machine has a copy. The web configurator does not support this mouse.
+
+USB ids: `2717:50a5` is the 2.4 GHz receiver, `2717:50a6` the mouse on its cable. The
+configuration interface is number 2 (report descriptor starts with `06 ff ff 09 01 a1 03 09 01`):
+one 64-byte feature report without a report id, so hidraw buffers are 65 bytes with a leading `00`.
+
+```
+request   00 <class> <cmd> <len> <via> 00 <args...>   sum of bytes 0-61 in bytes 62-63 (lo hi)
+response  <status> <class> <cmd> <len> <via> 00 <data...>
+```
+
+* `via` is `02` through the receiver and `00` on the cable.
+* `status` is `02` while the receiver waits for the mouse, `01` when done (after 20-35 ms) and `03`
+  when the mouse rejects the request, e.g. a DPI that is not a multiple of 50. What a sleeping
+  mouse gives is unknown: it did not fall asleep in 6 minutes of trying.
+* `<len>` in requests is a constant per command. Read commands have bit 7 of `cmd` set.
+* `<p>` is the profile number, from command `02 86`. DPI levels count from 1.
+
+| Class, cmd | Len | Args | Response data | Meaning |
+|---|---|---|---|---|
+| `08 81` | `01` | – | `<pct>` | battery level in percent |
+| `01 87` | `04` | – | `<lo hi>` | firmware version, `12 10` = 10.12 |
+| `02 86` | `06` | – | `<p>` | active profile |
+| `01 89` | `02` | `<p>` | `<p> <rate/125>` | polling rate |
+| `01 09` | `02` | `<p> <rate/125>` | | **set polling rate**: 125, 250, 500, 1000, 2000, 4000 or 8000 Hz |
+| `05 84` | `38` | `<p>` | `<p> <active> <count>`, then per level `<n> <x lo hi> <y lo hi>` | all DPI levels |
+| `05 85` | `06` | `<p> <n>` | `<p> <n> <r g b>` | LED colour of DPI level `n` |
+| `05 03` | `06` | `<p> <n> <x lo hi> <y lo hi>` | | **set DPI of level** `n` in steps of 50, up to 26000 |
+| `05 01` | `02` | `<p> <n>` | | **set active DPI level** |
+
+The library also has commands for buttons, macros, LED, sleep time, lift-off distance and other
+sensor settings; xmouse does not use them.
+
+# Capturing a new mouse
+
+How the Gaming Mouse 2 protocol was found, for adding another model:
 
 1. **Get the configurator.** For the Gaming Mouse 2 it is a web app (link on the box):
    `https://web.mieco.net/yuemi--manual/mouse/h/p/index.html#/HOME/mouse-connect`.
@@ -107,7 +160,7 @@ How this protocol was found, for adding another model (for example the Gaming Mo
 5. **Decode**: `tools/hidcap.py new-mouse.pcapng --summary` lists each distinct request once with
    its responses. Find the value you changed (e.g. 500 DPI = `f4 01`) in the requests.
 
-### Windows VM notes (quickemu, Ubuntu 26.04)
+## Windows VM notes (quickemu, Ubuntu 26.04)
 
 * `quickget windows 11` may be refused by Microsoft by IP: download the ISO in a browser and save
   it as `windows-11/windows-11.iso`.
